@@ -44,10 +44,27 @@ class _FaceScanPageState extends State<FaceScanPage>
       setState(() => _label = 'Webcam tidak ditemukan');
       return;
     }
+    // tolak kamera virtual (penghalang ringan; nama kamera masih bisa diubah)
+    const virtual = [
+      'virtual',
+      'obs',
+      'manycam',
+      'droidcam',
+      'xsplit',
+      'snap camera',
+      'iriun'
+    ];
+    final real = cameras
+        .where((x) => !virtual.any((v) => x.name.toLowerCase().contains(v)))
+        .toList();
+    if (real.isEmpty) {
+      setState(() => _label = 'Kamera virtual tidak diizinkan');
+      return;
+    }
     try {
-      final d = cameras.firstWhere(
+      final d = real.firstWhere(
           (x) => x.lensDirection == CameraLensDirection.front,
-          orElse: () => cameras.first);
+          orElse: () => real.first);
       final c =
           CameraController(d, ResolutionPreset.medium, enableAudio: false);
       await c.initialize();
@@ -64,38 +81,46 @@ class _FaceScanPageState extends State<FaceScanPage>
       if (mounted) setState(() => _label = 'Kamera gagal dibuka');
       return;
     }
-    // fase tahan posisi (~2,4 detik)
-    for (var i = 1; i <= 24; i++) {
-      await Future.delayed(const Duration(milliseconds: 100));
-      if (!mounted || _cancel) return;
-      setState(() => _p = .4 * i / 24);
-    }
     try {
-      setState(() {
-        _label = 'Mengambil foto...';
-        _pill = 'Foto diambil';
-        _p = .5;
-        _sending = true;
-      });
-      final shot = await _cam!.takePicture();
-      final bytes = await shot.readAsBytes();
-      if (!mounted) return;
-      setState(() {
-        _label = 'Memverifikasi data...';
-        _p = .7;
-      });
-      final tick = Timer.periodic(const Duration(milliseconds: 200), (_) {
-        if (mounted && _p < .92) setState(() => _p += .02);
-      });
-      final res = await AppDb.checkin(widget.me['id'] as int, widget.pin, bytes)
-          .whenComplete(tick.cancel);
-      if (!mounted) return;
-      setState(() {
-        _p = 1;
-        _label = 'Selesai';
-      });
-      await Future.delayed(const Duration(milliseconds: 400));
-      if (mounted) Navigator.of(context).pop(res);
+      var res = await AppDb.liveStart(widget.me['id'] as int, widget.pin);
+      final session = res['session'] as String;
+      while (mounted && !_cancel) {
+        final total = res['total'] as int;
+        final step = res['step'] as int;
+        final (label, pill) = _text(res['action'] as String);
+        setState(() {
+          _sending = false;
+          _label = label;
+          _pill = '$step/$total  $pill';
+          _p = (step - 1) / total;
+        });
+        // beri waktu membaca perintah dan bersiap, lalu ambil beberapa foto
+        await Future.delayed(const Duration(milliseconds: 2200));
+        final frames = <List<int>>[];
+        for (var i = 0; i < 6; i++) {
+          if (!mounted || _cancel) return;
+          final shot = await _cam!.takePicture();
+          frames.add(await shot.readAsBytes());
+          await Future.delayed(const Duration(milliseconds: 150));
+        }
+        if (!mounted || _cancel) return;
+        setState(() {
+          _sending = true;
+          _label = 'Memeriksa...';
+          _p = (step - .5) / total;
+        });
+        res = await AppDb.liveStep(session, frames);
+        if (!mounted) return;
+        if (res['done'] == true) {
+          setState(() {
+            _p = 1;
+            _label = 'Selesai';
+          });
+          await Future.delayed(const Duration(milliseconds: 400));
+          if (mounted) Navigator.of(context).pop(res);
+          return;
+        }
+      }
     } catch (e) {
       if (mounted) {
         Navigator.of(context)
@@ -103,6 +128,14 @@ class _FaceScanPageState extends State<FaceScanPage>
       }
     }
   }
+
+  (String, String) _text(String action) => switch (action) {
+        'kiri' => ('Toleh ke kiri layar, lalu tahan', 'Toleh kiri'),
+        'kanan' => ('Toleh ke kanan layar, lalu tahan', 'Toleh kanan'),
+        'mulut' => ('Buka mulut lebar, lalu tahan', 'Buka mulut'),
+        'pejam' => ('Pejamkan mata sampai tulisan berganti', 'Pejamkan mata'),
+        _ => ('Tatap lurus ke kamera', 'Tatap lurus'),
+      };
 
   void _doCancel() {
     _cancel = true;
@@ -116,7 +149,7 @@ class _FaceScanPageState extends State<FaceScanPage>
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           title: const Text('Bantuan'),
           content: const Text(
-              'Pastikan wajah terlihat jelas dan pencahayaan cukup. Tahan posisi beberapa detik sampai pemindaian selesai.'),
+              'Pastikan wajah terlihat jelas dan pencahayaan cukup. Ikuti perintah di layar satu per satu (urutannya acak setiap absen) dan tahan posisinya. Wajah harus tetap terlihat saat menoleh.'),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(context),
@@ -210,7 +243,7 @@ class _FaceScanPageState extends State<FaceScanPage>
                               letterSpacing: -.5)),
                       const SizedBox(height: 6),
                       const Text(
-                          'Tatap kamera dan tahan posisi sejenak. Pastikan wajah terlihat jelas.',
+                          'Ikuti perintah di layar satu per satu, lalu tahan posisinya.',
                           style: TextStyle(color: kMuted, fontSize: 13)),
                       const SizedBox(height: 16),
                       ClipRRect(
@@ -320,7 +353,7 @@ class _FaceScanPageState extends State<FaceScanPage>
                       ),
                       const SizedBox(height: 8),
                       const Text(
-                          'Mencocokkan identitas dan memeriksa jadwal bertugas.',
+                          'Mencocokkan identitas, memastikan Anda hadir langsung, dan memeriksa jadwal bertugas.',
                           style: TextStyle(color: kMuted, fontSize: 12)),
                       const SizedBox(height: 16),
                       SizedBox(

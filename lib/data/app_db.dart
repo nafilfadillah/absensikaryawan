@@ -15,10 +15,16 @@ class AppDb {
 
   static Future<void> init() async {}
 
+  // kata sandi sesi ini, hanya di memori; dipakai saat daftar wajah
+  static String _password = '';
+
   static Future<Map<String, Object?>> login(
-          String identifier, String password) async =>
-      Map<String, Object?>.from(await _req(
-          'POST', '/login', {'identifier': identifier, 'password': password}));
+      String identifier, String password) async {
+    final data = await _req(
+        'POST', '/login', {'identifier': identifier, 'password': password});
+    _password = password;
+    return Map<String, Object?>.from(data);
+  }
 
   static Future<void> register(
           {required String name,
@@ -32,11 +38,11 @@ class AppDb {
       _req('POST', '/forgot', {'email': email});
 
   static Future<dynamic> _req(String method, String path,
-      [Object? body]) async {
+      [Object? body, int seconds = 20]) async {
     final req = http.Request(method, Uri.parse('$baseUrl$path'))
       ..headers.addAll(headers);
     if (body != null) req.body = jsonEncode(body);
-    final streamed = await req.send().timeout(const Duration(seconds: 20));
+    final streamed = await req.send().timeout(Duration(seconds: seconds));
     final res = await http.Response.fromStream(streamed);
     final data = res.body.isEmpty ? null : jsonDecode(res.body);
     if (res.statusCode >= 400) {
@@ -49,6 +55,7 @@ class AppDb {
   static Future<void> enroll(int id, List<List<int>> photos) =>
       _req('POST', '/enroll', {
         'employee_id': id,
+        'password': _password,
         'photos': [for (final p in photos) base64Encode(p)],
       });
 
@@ -73,9 +80,11 @@ class AppDb {
           .map((e) => Map<String, Object?>.from(e))
           .toList();
 
-  static Future<void> changePassword(int id, String oldPw, String newPw) =>
-      _req('POST', '/change-password',
-          {'employee_id': id, 'old': oldPw, 'new': newPw});
+  static Future<void> changePassword(int id, String oldPw, String newPw) async {
+    await _req('POST', '/change-password',
+        {'employee_id': id, 'old': oldPw, 'new': newPw});
+    _password = newPw;
+  }
 
   static Future<List<Map<String, Object?>>> employees() async =>
       ((await _req('GET', '/employees')) as List)
@@ -93,13 +102,23 @@ class AppDb {
   static Future<String> nextType(int id) async =>
       (await _req('GET', '/next/$id'))['type'] as String;
 
-  static Future<Map<String, dynamic>> checkin(
-          int id, String pin, List<int> photo) async =>
-      Map<String, dynamic>.from(await _req('POST', '/checkin', {
-        'employee_id': id,
-        'pin': pin,
-        'photo': base64Encode(photo),
-      }));
+  /// Mulai sesi liveness; server membalas perintah pertama.
+  static Future<Map<String, dynamic>> liveStart(int id, String pin) async =>
+      Map<String, dynamic>.from(
+          await _req('POST', '/live/start', {'employee_id': id, 'pin': pin}));
+
+  /// Kirim foto untuk satu perintah; balasan berisi perintah berikutnya
+  /// atau hasil absen (done: true).
+  static Future<Map<String, dynamic>> liveStep(
+          String session, List<List<int>> frames) async =>
+      Map<String, dynamic>.from(await _req(
+          'POST',
+          '/live/step',
+          {
+            'session': session,
+            'frames': [for (final f in frames) base64Encode(f)],
+          },
+          30));
 
   static Future<List<Map<String, Object?>>> history({int? employeeId}) async {
     final list = (await _req('GET',
