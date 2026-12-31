@@ -41,7 +41,7 @@ class _FaceScanPageState extends State<FaceScanPage>
 
   Future<void> _start() async {
     if (cameras.isEmpty) {
-      setState(() => _label = 'Webcam tidak ditemukan');
+      setState(() => _label = 'Kamera tidak ditemukan');
       return;
     }
     // tolak kamera virtual (penghalang ringan; nama kamera masih bisa diubah)
@@ -95,14 +95,16 @@ class _FaceScanPageState extends State<FaceScanPage>
           _p = (step - 1) / total;
         });
         // beri waktu membaca perintah dan bersiap, lalu ambil beberapa foto
-        await Future.delayed(const Duration(milliseconds: 2200));
+        final sw = Stopwatch()..start();
+        await Future.delayed(const Duration(milliseconds: 1500));
         final frames = <List<int>>[];
-        for (var i = 0; i < 6; i++) {
+        for (var i = 0; i < 4; i++) {
           if (!mounted || _cancel) return;
           final shot = await _cam!.takePicture();
           frames.add(await shot.readAsBytes());
-          await Future.delayed(const Duration(milliseconds: 150));
+          await Future.delayed(const Duration(milliseconds: 100));
         }
+        debugPrint('[waktu] foto selesai: ${sw.elapsedMilliseconds} ms');
         if (!mounted || _cancel) return;
         setState(() {
           _sending = true;
@@ -110,6 +112,8 @@ class _FaceScanPageState extends State<FaceScanPage>
           _p = (step - .5) / total;
         });
         res = await AppDb.liveStep(session, frames);
+        debugPrint(
+            '[waktu] kirim+proses selesai: ${sw.elapsedMilliseconds} ms');
         if (!mounted) return;
         if (res['done'] == true) {
           setState(() {
@@ -228,10 +232,15 @@ class _FaceScanPageState extends State<FaceScanPage>
                                         color: kDark,
                                         fontSize: 14,
                                         fontWeight: FontWeight.w800)),
-                                Text(
-                                    '${DateFormat('dd MMM yyyy', 'id_ID').format(DateTime.now())} · Shift ${kShift.replaceAll(' ', '')} WIB',
+                                StreamBuilder(
+                                  stream: Stream.periodic(
+                                      const Duration(seconds: 1)),
+                                  builder: (_, __) => Text(
+                                    '${DateFormat('EEEE, dd MMMM yyyy · HH:mm:ss', 'id_ID').format(DateTime.now())} WIB',
                                     style: const TextStyle(
-                                        color: kAccent, fontSize: 12)),
+                                        color: kAccent, fontSize: 12),
+                                  ),
+                                ),
                               ]),
                         ]),
                       ),
@@ -243,7 +252,7 @@ class _FaceScanPageState extends State<FaceScanPage>
                               letterSpacing: -.5)),
                       const SizedBox(height: 6),
                       const Text(
-                          'Ikuti perintah di layar satu per satu, lalu tahan posisinya.',
+                          'Ikuti perintah di layar, lalu tahan posisinya.',
                           style: TextStyle(color: kMuted, fontSize: 13)),
                       const SizedBox(height: 16),
                       ClipRRect(

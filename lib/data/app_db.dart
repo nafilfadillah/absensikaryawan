@@ -65,15 +65,23 @@ class AppDb {
           required String start,
           required String end,
           required String reason,
-          required String status}) =>
-      _req('POST', '/leaves', {
-        'employee_id': id,
-        'type': type,
-        'start': start,
-        'end': end,
-        'reason': reason,
-        'status': status
-      });
+          required String status,
+          String? attachmentName,
+          List<int>? attachment}) =>
+      _req(
+          'POST',
+          '/leaves',
+          {
+            'employee_id': id,
+            'type': type,
+            'start': start,
+            'end': end,
+            'reason': reason,
+            'status': status,
+            if (attachment != null) 'attachment_name': attachmentName,
+            if (attachment != null) 'attachment': base64Encode(attachment),
+          },
+          60);
 
   static Future<List<Map<String, Object?>>> leaves(int id) async =>
       ((await _req('GET', '/leaves/$id')) as List)
